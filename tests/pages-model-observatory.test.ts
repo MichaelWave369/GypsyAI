@@ -29,6 +29,11 @@ describe('GAIA model observatory', () => {
   it('uses a reproducible complete synthetic reference through real chart generation and planning', async () => {
     const create = () => JSON.stringify(createAstroReading('2000-01-01','12:00',0,0,'tropical').packet);
     const json = create();
+    const { chart, packet: compact } = createAstroReading('2000-01-01','12:00',0,0,'tropical');
+    const facts = compact.facts as Record<string, unknown[]>;
+    expect(facts.placements).toHaveLength(chart.placements.length);
+    expect(facts.aspects).toHaveLength(chart.aspects.length);
+    expect(facts.houses).toHaveLength(chart.houses.length);
     expect(create()).toBe(json);
     const approved = permittedPacket({ ...packet, text:json }, DEFAULT_TIEKAT_CONSENT);
     expect(approved?.text).toBe(json);

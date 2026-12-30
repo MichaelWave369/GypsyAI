@@ -38,14 +38,29 @@ export function createAstroReading(dateText: string, timeText: string, lat: numb
   const date = new Date(dateText + 'T' + timeText + ':00Z');
   if (Number.isNaN(date.getTime())) throw new Error('Invalid UTC birth date or time.');
   const chart = computeChart(date, lat, lon, 6, zodiacMode, false, false);
-  const packet = buildGroundingPacketAstro({
-    placements: chart.placements,
-    aspects: chart.aspects,
-    houses: chart.houses,
+  // Keep every calculated placement, aspect and cusp; round presentation-only
+  // numeric fields to avoid silently truncating the approved JSON in small models.
+  // The chart object itself retains the engine's original precision.
+  const round = (value: number) => Number(value.toFixed(2));
+  const grounded = buildGroundingPacketAstro({
+    placements: chart.placements.map((p) => ({
+      ...p, longitude: round(p.longitude), degreeInSign: round(p.degreeInSign)
+    })),
+    aspects: chart.aspects.map((a) => ({
+      ...a, orb: round(a.orb), exactAngle: round(a.exactAngle)
+    })),
+    houses: chart.houses.map((h) => ({ house: h.house, sign: h.sign, cusp: round(h.cusp) })),
     keys: chart.hermeticKeys,
     dignityNotes: chart.dignityNotes,
     aspectTags: chart.aspectTags
   });
+  const packet = {
+    ...grounded,
+    facts: { ...grounded.facts, calculationNote: 'Numeric longitudes, degrees, orbs and cusps shown to two decimal places. Houses are cusp positions, not body memberships. Symbolic keys are mapped associations, not drawn cards.' },
+    // These duplicate facts and legacy boilerplate are not needed for local prose.
+    allowedTerms: [],
+    requiredSections: []
+  };
   return { chart, packet };
 }
 
