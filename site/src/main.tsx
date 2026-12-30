@@ -43,11 +43,13 @@ import type { InferenceBudgetId } from './inferenceBudget';
 import { createA01Packet } from './referenceA01';
 import { runIndependentCouncil, validateCouncilSelection } from './independentCouncil';
 import type { CouncilSelection, IndependentCouncilResult } from './independentCouncil';
+import { HomeReadinessPanel } from './HomeReadinessPanel';
 import './styles.css';
 
 const TABS = [
   { id: 'home', name: 'Sanctuary', glyph: '✧' },
   { id: 'readings', name: 'Reading Room', glyph: '✦' },
+  { id: 'homebridge', name: 'Home Bridge', glyph: '⌂' },
   { id: 'ritual', name: 'Ritual Draw', glyph: '✺' },
   { id: 'atlas', name: 'Spread Atlas', glyph: '◇' },
   { id: 'library', name: 'Symbolic Library', glyph: '✧' },
@@ -607,6 +609,7 @@ function App() {
           </div>
         </div>
       </>}
+      {tab === 'homebridge' && <HomeReadinessPanel onNavigate={go} onExport={exportJson} />}
       {tab === 'readings' && <ReadingRoomPanel onNavigate={go} onReflect={reflect} />}
       {tab === 'ritual' && <RitualDrawPanel onReflect={reflect} atlasLayout={atlasLayout} />}
       {tab === 'atlas' && <SpreadAtlasPanel onUseLayout={useAtlasLayout} />}
