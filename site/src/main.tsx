@@ -37,6 +37,7 @@ import { READING_MODES, readingInvitation, tarotReflectionCues } from './reading
 import type { ReadingKind } from './readingExperience';
 import { appendObservation, auditAstrologyReply } from './modelObservatory';
 import type { ModelObservation, SourceAudit } from './modelObservatory';
+import { summarizeCompetency } from './modelCompetency';
 import './styles.css';
 
 const TABS = [
@@ -139,6 +140,7 @@ function App() {
   const [lastVerification, setLastVerification] = useState<TiekatVerificationResult | null>(null);
   const [lastSourceAudit, setLastSourceAudit] = useState<SourceAudit | null>(null);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
+  const [catalogSession, setCatalogSession] = useState(0);
   const [benchmarkPacket, setBenchmarkPacket] = useState<string | null>(null);
   const [spread, setSpread] = useState<TarotSpreadType>('three-card');
   const [question, setQuestion] = useState('');
@@ -287,6 +289,7 @@ function App() {
         : await discoverLocalModels(localOllamaUrl(base));
       setModels(list); setSelected((old) => list.includes(old) ? old : list[0] || '');
       setConnection('connected');
+      setCatalogSession(n => n + 1);
       if (!list.length) setConnectionError(provider === 'phiserve'
         ? 'PhiServe is reachable, but has no registered GGUF models.'
         : 'Ollama is reachable, but no local models were found. Pull a model in Ollama first.');
@@ -326,7 +329,7 @@ function App() {
       setLastVerification(scope);
       setLastSourceAudit(source);
       setObservations((rows) => appendObservation(rows, {
-        model: selected, provider, council: councilMode, route: brainTurn.route, benchmark,
+        model: selected, provider, council: councilMode, route: brainTurn.route, benchmark, catalogSession,
         elapsedMs: Math.round(performance.now() - started), outcome: 'reply', checked: source.checked,
         flags: source.issues.length, sourceStatus: source.status, scopeFlags: scope.issues.length
       }));
@@ -335,7 +338,7 @@ function App() {
     } catch (error) {
       setReplyError(error instanceof Error ? error.message : String(error));
       if (inferenceStarted) setObservations((rows) => appendObservation(rows, {
-        model: selected, provider, council: councilMode, route: attemptedRoute, benchmark,
+        model: selected, provider, council: councilMode, route: attemptedRoute, benchmark, catalogSession,
         elapsedMs: Math.round(performance.now() - started),
         outcome: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error',
         checked: 0, flags: 0, sourceStatus: 'not_applicable', scopeFlags: 0
@@ -525,6 +528,17 @@ function App() {
                 <p>{row.outcome} · {(row.elapsedMs / 1000).toFixed(2)} s{row.outcome === 'reply' ? ' · scope flags ' + row.scopeFlags + ' · source scan: ' + row.sourceStatus.replaceAll('_', ' ') + ' (' + row.flags + ' flags / ' + row.checked + ' recognized claims)' : ''}</p>
               </div>)}</div>}
               <p className="muted">Last 30 outcomes only, in tab memory; no response text, packet, birth details, token or endpoint in these records. Identical inputs do not imply deterministic model output.</p>
+            </details>
+            <details className="brain-details">
+              <summary>Model competency registry · A01 only</summary>
+              <p className="muted">Grouped by model tag, provider, planning mode, budget and catalog connection. Three or more replies with at least three recognized claims each and no flags or failed attempts qualify only as an A01 reflection candidate. Not a model ranking, weight identity, or proof of accuracy.</p>
+              {summarizeCompetency(observations).length === 0 ? <p className="muted">No comparable A01 outcomes yet.</p> : summarizeCompetency(observations).map(row => <div className="memory-item" key={JSON.stringify([row.model,row.provider,row.council,row.budget,row.catalogSession])}>
+                <strong>{row.model} · {row.status}</strong>
+                <p>{row.provider} · {row.council} · {row.budget} · connection {row.catalogSession}</p>
+                <p>{row.replies}/{row.attempts} replies · {row.timeouts} timeout · {row.limits} limit · {row.errors} error · {row.cancelled} cancelled · {row.reviewReplies} review · {row.lowCoverageReplies} low coverage</p>
+                <p>Median reply: {row.medianReplyMs === null ? 'not available' : (row.medianReplyMs / 1000).toFixed(2) + ' s'}</p>
+              </div>)}
+              <p className="muted">Only the current rolling tab sample is included. Changes to weights behind a model tag or changing device conditions are not detected. No automatic assignment or routing.</p>
             </details>
             <form className="send-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
               <label htmlFor="oracle-message">Your message</label>
