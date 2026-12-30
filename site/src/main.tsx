@@ -37,11 +37,19 @@ import { READING_MODES, readingInvitation, tarotReflectionCues } from './reading
 import type { ReadingKind } from './readingExperience';
 import { appendObservation, auditAstrologyReply } from './modelObservatory';
 import type { ModelObservation, SourceAudit } from './modelObservatory';
+import { summarizeCompetency } from './modelCompetency';
+import { INFERENCE_BUDGETS, outcomeFromError } from './inferenceBudget';
+import type { InferenceBudgetId } from './inferenceBudget';
+import { createA01Packet } from './referenceA01';
+import { runIndependentCouncil, validateCouncilSelection } from './independentCouncil';
+import type { CouncilSelection, IndependentCouncilResult } from './independentCouncil';
+import { HomeReadinessPanel } from './HomeReadinessPanel';
 import './styles.css';
 
 const TABS = [
   { id: 'home', name: 'Sanctuary', glyph: '✧' },
   { id: 'readings', name: 'Reading Room', glyph: '✦' },
+  { id: 'homebridge', name: 'Home Bridge', glyph: '⌂' },
   { id: 'ritual', name: 'Ritual Draw', glyph: '✺' },
   { id: 'atlas', name: 'Spread Atlas', glyph: '◇' },
   { id: 'library', name: 'Symbolic Library', glyph: '✧' },
@@ -125,6 +133,8 @@ function App() {
   const [connection, setConnection] = useState<'idle' | 'checking' | 'connected' | 'error'>('idle');
   const [connectionError, setConnectionError] = useState('');
   const [pending, setPending] = useState(false);
+  const [budget, setBudget] = useState<InferenceBudgetId>('standard');
+  const [activeRequest, setActiveRequest] = useState<AbortController | null>(null);
   const [query, setQuery] = useState('');
   const [replyError, setReplyError] = useState('');
   const [packet, setPacket] = useState<ApprovedPacket | null>(null);
@@ -139,7 +149,13 @@ function App() {
   const [lastVerification, setLastVerification] = useState<TiekatVerificationResult | null>(null);
   const [lastSourceAudit, setLastSourceAudit] = useState<SourceAudit | null>(null);
   const [observations, setObservations] = useState<ModelObservation[]>([]);
+  const [catalogSession, setCatalogSession] = useState(0);
   const [benchmarkPacket, setBenchmarkPacket] = useState<string | null>(null);
+  const [independentSelection, setIndependentSelection] = useState<CouncilSelection>(['','','']);
+  const [independentStage, setIndependentStage] = useState<{packet:ApprovedPacket; catalogSession:number} | null>(null);
+  const [independentResult, setIndependentResult] = useState<IndependentCouncilResult | null>(null);
+  const [independentProgress, setIndependentProgress] = useState('');
+  const [independentError, setIndependentError] = useState('');
   const [spread, setSpread] = useState<TarotSpreadType>('three-card');
   const [question, setQuestion] = useState('');
   const [tarot, setTarot] = useState<ReturnType<typeof createTarotReading> | null>(null);
@@ -253,9 +269,7 @@ function App() {
     if (pending || consent.memoryEnabled || consent.allowAncestry) return;
     try {
       // Deliberately fictional reference input, not the owner's chart.
-      const reference = createAstroReading('2000-01-01', '12:00', 0, 0, 'tropical').packet;
-      const approved = permittedPacket({ kind: 'astrology', label: 'Observatory A01 · synthetic reference', text: JSON.stringify(reference) }, consent);
-      if (!approved) throw new Error('Reference packet exceeds the complete-packet limit.');
+      const approved = createA01Packet();
       if (turns.length && !window.confirm('Stage public benchmark? This clears the current Oracle conversation and any saved Oracle chat history.')) return;
       resetModelContext();
       setPacket(approved);
@@ -287,6 +301,7 @@ function App() {
         : await discoverLocalModels(localOllamaUrl(base));
       setModels(list); setSelected((old) => list.includes(old) ? old : list[0] || '');
       setConnection('connected');
+      setCatalogSession(n => n + 1);
       if (!list.length) setConnectionError(provider === 'phiserve'
         ? 'PhiServe is reachable, but has no registered GGUF models.'
         : 'Ollama is reachable, but no local models were found. Pull a model in Ollama first.');
@@ -301,6 +316,9 @@ function App() {
     const message = query.trim();
     if (!message || !selected || pending || connection !== 'connected') return;
     const benchmark = !!benchmarkPacket && packet?.text === benchmarkPacket && !turns.length && !consent.memoryEnabled && !consent.allowAncestry && message === readingInvitation('astrology');
+    const controller = new AbortController();
+    const budgetId = provider === 'ollama' ? budget : 'phiserve-fixed';
+    setActiveRequest(controller);
     const started = performance.now();
     let attemptedRoute = 'not planned';
     let inferenceStarted = false;
@@ -318,15 +336,15 @@ function App() {
       attemptedRoute = brainTurn.route;
       inferenceStarted = true;
       const answer = provider === 'phiserve'
-        ? await askPhiServeOracle(phiBase, phiToken, selected, next, brainTurn.promptFrame)
-        : await askLocalModel(base, selected, next, brainTurn.promptFrame);
+        ? await askPhiServeOracle(phiBase, phiToken, selected, next, brainTurn.promptFrame, fetch, controller.signal)
+        : await askLocalModel(base, selected, next, brainTurn.promptFrame, { budget, signal: controller.signal });
       setLastBrainTurn(brainTurn);
       const scope = checkLocalBrainReply(answer, brainTurn);
       const source = auditAstrologyReply(answer, brainTurn.sourceAudit);
       setLastVerification(scope);
       setLastSourceAudit(source);
       setObservations((rows) => appendObservation(rows, {
-        model: selected, provider, council: councilMode, route: brainTurn.route, benchmark,
+        model: selected, provider, council: councilMode, route: brainTurn.route, benchmark, catalogSession, budget: budgetId,
         elapsedMs: Math.round(performance.now() - started), outcome: 'reply', checked: source.checked,
         flags: source.issues.length, sourceStatus: source.status, scopeFlags: scope.issues.length
       }));
@@ -335,13 +353,35 @@ function App() {
     } catch (error) {
       setReplyError(error instanceof Error ? error.message : String(error));
       if (inferenceStarted) setObservations((rows) => appendObservation(rows, {
-        model: selected, provider, council: councilMode, route: attemptedRoute, benchmark,
+        model: selected, provider, council: councilMode, route: attemptedRoute, benchmark, catalogSession, budget: budgetId,
         elapsedMs: Math.round(performance.now() - started),
-        outcome: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error',
+        outcome: outcomeFromError(error),
         checked: 0, flags: 0, sourceStatus: 'not_applicable', scopeFlags: 0
       }));
       setTurns(next); // Preserve user input so it can be retried or copied.
-    } finally { setPending(false); }
+    } finally { setPending(false); setActiveRequest(null); }
+  }
+  function stageIndependentCouncil() {
+    if (pending || provider !== 'ollama' || connection !== 'connected' || consent.memoryEnabled || consent.allowAncestry) return;
+    try {
+      setIndependentStage({packet:createA01Packet(), catalogSession});
+      setIndependentResult(null);setIndependentError('');
+    } catch(error) {setIndependentError(error instanceof Error ? error.message : String(error));}
+  }
+  async function executeIndependentCouncil() {
+    if (pending || provider !== 'ollama' || connection !== 'connected' || consent.memoryEnabled || consent.allowAncestry ||
+      !independentStage || independentStage.catalogSession !== catalogSession || !validateCouncilSelection(independentSelection,models)) return;
+    const controller=new AbortController();
+    const staged=independentStage;
+    setIndependentStage(null); // Single explicit batch; no automatic replay.
+    setPending(true);setActiveRequest(controller);setIndependentResult(null);setIndependentError('');setIndependentProgress('Preparing public A01');
+    try {
+      const result=await runIndependentCouncil({selection:independentSelection,catalog:models,packet:staged.packet,signal:controller.signal,
+        transport:(model, messages, frame, signal)=>askLocalModel(base,model,messages,frame,{budget:'standard',signal}),
+        onStage:role=>setIndependentProgress(role)});
+      setIndependentResult(result);
+    } catch(error) {setIndependentError(error instanceof Error ? error.message : String(error));}
+    finally {setPending(false);setActiveRequest(null);setIndependentProgress('');}
   }
   function generateTarot() {
     try { setTarot(createTarotReading(spread)); setStatus(''); }
@@ -451,6 +491,7 @@ function App() {
               {!models.length && <option value="">Connect {provider === 'phiserve' ? 'PhiServe' : 'Ollama'} first</option>}
               {models.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
+            {provider === 'ollama' ? <><label htmlFor="oracle-budget">Inference budget</label><select id="oracle-budget" value={budget} disabled={pending} onChange={e => setBudget(e.target.value as InferenceBudgetId)}>{Object.entries(INFERENCE_BUDGETS).map(([id, value]) => <option key={id} value={id}>{value.label} · {value.timeoutMs / 1000}s · {value.tokens} tokens</option>)}</select><p className="muted">Start Standard. If a selected model times out or reaches the output cap, choose a longer budget manually and send again. No automatic retry; client timeout/cancel does not guarantee the daemon stops immediately.</p></> : <p className="muted">PhiServe retains its fixed 120s / 256-token contract.</p>}
             <p className="muted">For a GitHub Pages HTTPS site, browser access to localhost requires an exact trusted origin, appropriate CORS and local-network permissions. No service is exposed to the public internet; phones and Quest cannot reach your PC through their own localhost.</p>
             <div className="thin-rule"/>
             <h3>02 / Approved context</h3>
@@ -521,20 +562,54 @@ function App() {
               <div className="actions"><button className="secondary" disabled={pending || consent.memoryEnabled || consent.allowAncestry} onClick={stageBenchmark}>Stage A01 reference</button>
                 <button className="text-button" disabled={pending || !observations.length} onClick={() => setObservations([])}>Clear observations</button></div>
               {observations.length > 0 && <div className="memory-list">{observations.slice().reverse().map((row, index) => <div className="memory-item" key={index}>
-                <strong>{row.model} · {row.provider}</strong><p>{row.benchmark ? 'A01 reference' : 'Other turn'} · {row.council} · {row.route}</p>
+                <strong>{row.model} · {row.provider}</strong><p>{row.benchmark ? 'A01 reference' : 'Other turn'} · {row.council} · {row.route} · {row.budget ?? 'legacy'}</p>
                 <p>{row.outcome} · {(row.elapsedMs / 1000).toFixed(2)} s{row.outcome === 'reply' ? ' · scope flags ' + row.scopeFlags + ' · source scan: ' + row.sourceStatus.replaceAll('_', ' ') + ' (' + row.flags + ' flags / ' + row.checked + ' recognized claims)' : ''}</p>
               </div>)}</div>}
               <p className="muted">Last 30 outcomes only, in tab memory; no response text, packet, birth details, token or endpoint in these records. Identical inputs do not imply deterministic model output.</p>
+            </details>
+            <details className="brain-details">
+              <summary>Model competency registry · A01 only</summary>
+              <p className="muted">Grouped by model tag, provider, planning mode, budget and catalog connection. Three or more replies with at least three recognized claims each and no flags or failed attempts qualify only as an A01 reflection candidate. Not a model ranking, weight identity, or proof of accuracy.</p>
+              {summarizeCompetency(observations).length === 0 ? <p className="muted">No comparable A01 outcomes yet.</p> : summarizeCompetency(observations).map(row => <div className="memory-item" key={JSON.stringify([row.model,row.provider,row.council,row.budget,row.catalogSession])}>
+                <strong>{row.model} · {row.status}</strong>
+                <p>{row.provider} · {row.council} · {row.budget} · connection {row.catalogSession}</p>
+                <p>{row.replies}/{row.attempts} replies · {row.timeouts} timeout · {row.limits} limit · {row.errors} error · {row.cancelled} cancelled · {row.reviewReplies} review · {row.lowCoverageReplies} low coverage</p>
+                <p>Median reply: {row.medianReplyMs === null ? 'not available' : (row.medianReplyMs / 1000).toFixed(2) + ' s'}</p>
+              </div>)}
+              <p className="muted">Only the current rolling tab sample is included. Changes to weights behind a model tag or changing device conditions are not detected. No automatic assignment or routing.</p>
+            </details>
+            <details className="brain-details">
+              <summary>Independent Council · A01 pilot</summary>
+              <p>Two independent reader requests followed by a third integrator request only if both pass the limited source/scope gate. Distinct model tags, not verified distinct weights. Ollama only; no private chart, memory, ancestry or chat history. Standard budget each (up to 120s and 768 tokens per request); no parallel loads or automatic retry.</p>
+              <div className="actions"><button className="secondary" disabled={pending || provider !== 'ollama' || connection !== 'connected' || consent.memoryEnabled || consent.allowAncestry} onClick={stageIndependentCouncil}>Stage public A01 for Council</button></div>
+              {independentStage && independentStage.catalogSession === catalogSession && <><details><summary>Inspect exact public source · {independentStage.packet.text.length} characters</summary><pre className="gaia-context-preview">{independentStage.packet.text}</pre></details>
+                {(['Reader A','Reader B','Integrator'] as const).map((role,i)=><div key={role}><label htmlFor={'independent-role-'+i}>{role}</label><select id={'independent-role-'+i} value={independentSelection[i]} disabled={pending} onChange={e=>setIndependentSelection(old=>old.map((m,j)=>j===i?e.target.value:m) as CouncilSelection)}>
+                  <option value="">Choose a detected tag</option>{models.map(model=><option key={model} value={model}>{model}</option>)}
+                </select></div>)}
+                <button className="primary" disabled={pending || provider !== 'ollama' || connection !== 'connected' || consent.memoryEnabled || consent.allowAncestry || !validateCouncilSelection(independentSelection,models)} onClick={()=>void executeIndependentCouncil()}>Run up to 3 selected local requests</button>
+                <button className="text-button" disabled={pending} onClick={()=>setIndependentStage(null)}>Discard staged Council</button></>}
+              {independentProgress && <p aria-live="polite">Active: {independentProgress}</p>}
+              {independentError && <p className="error" role="alert">{independentError}</p>}
+              {independentResult && <div className="memory-list"><strong>{independentResult.status}</strong><p>{independentResult.reason}</p>
+                {independentResult.stages.map(stage=><details className="memory-item" key={stage.role}><summary>{stage.role} · {stage.model} · {stage.outcome} · {(stage.elapsedMs/1000).toFixed(2)}s</summary>
+                  <p>Source: {stage.source?.status ?? 'not checked'} · {stage.source?.checked ?? 0} recognized · {stage.source?.issues.length ?? 0} flags. Scope: {stage.scopeFlags ?? 'not checked'}</p>
+                  {stage.source?.issues.map(issue=><p key={issue}>{issue}</p>)}{stage.text && <p style={{whiteSpace:'pre-wrap'}}>{stage.text}</p>}</details>)}
+                {independentResult.synthesis && <div className="chat-bubble assistant"><strong>GAIA · COUNCIL SYNTHESIS</strong><p>{independentResult.synthesis}</p></div>}
+                <button className="text-button" disabled={pending} onClick={()=>setIndependentResult(null)}>Clear Council receipt</button>
+              </div>}
+              <p className="muted">Candidate text and receipt stay in tab memory, apart from normal chat. Cancel prevents further requests but the local daemon may continue its current computation. Review gates do not certify correctness.</p>
             </details>
             <form className="send-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
               <label htmlFor="oracle-message">Your message</label>
               <textarea id="oracle-message" rows={3} maxLength={5000} placeholder="What's on your mind?" value={query} onChange={(e) => setQuery(e.target.value)} />
               <button className="primary" type="submit" disabled={pending || !query.trim() || !selected || connection !== 'connected'}>{pending ? 'Thinking…' : 'Send to my local model ↗'}</button>
             </form>
+            {activeRequest && <button className="secondary" onClick={() => activeRequest.abort()}>Cancel local request</button>}
             <p className="muted micro">GAIA reflects, she does not predict. Model interpretations can be inaccurate. Verify consequential claims independently.</p>
           </div>
         </div>
       </>}
+      {tab === 'homebridge' && <HomeReadinessPanel onNavigate={go} onExport={exportJson} />}
       {tab === 'readings' && <ReadingRoomPanel onNavigate={go} onReflect={reflect} />}
       {tab === 'ritual' && <RitualDrawPanel onReflect={reflect} atlasLayout={atlasLayout} />}
       {tab === 'atlas' && <SpreadAtlasPanel onUseLayout={useAtlasLayout} />}

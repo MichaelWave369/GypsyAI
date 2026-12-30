@@ -1,3 +1,4 @@
+import { requestSignal, inferenceLimitError } from './inferenceBudget';
 /**
  * GAIA ⇄ PhiServe direct browser adapter.
  * No auto-connect, model install, stored credentials, external service discovery,
@@ -87,13 +88,14 @@ export async function discoverPhiServeModels(
 
 export async function askPhiServeOracle(
   endpoint: string, bearerToken: string, model: string, turns: ChatTurn[],
-  approvedContext = '', fetcher: typeof fetch = fetch,
+  approvedContext = '', fetcher: typeof fetch = fetch, signal?: AbortSignal,
 ): Promise<string> {
   const base = phiServeLoopbackOrigin(endpoint);
   if (!model.trim() || model.length > 160) throw new Error('Choose a registered local PhiServe model.');
   if (turns.some((t) => t.content.length > PHISERVE_MAX_PROMPT)) {
     throw new Error('PhiServe Oracle chat messages exceed the maximum length.');
   }
+  signal?.throwIfAborted();
   const messages = buildOracleMessages(turns, approvedContext);
   const response = await fetcher(base + '/api/chat', {
     ...privacyFetch(), method: 'POST',
@@ -101,14 +103,16 @@ export async function askPhiServeOracle(
     body: JSON.stringify({
       model, stream: false, options: { temperature: 0.3, num_predict: 256 }, messages,
     }),
-    signal: AbortSignal.timeout(120000),
+    signal: requestSignal(120000, signal),
   });
   if (!response.ok) throw httpError(response.status);
   const data: unknown = await response.json();
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error('PhiServe returned invalid text response metadata.');
   }
-  const body = data as { done?: unknown; error?: unknown; message?: { role?: unknown; content?: unknown } };
+  const body = data as { done?: unknown; done_reason?: unknown; error?: unknown; message?: { role?: unknown; content?: unknown } };
+  signal?.throwIfAborted();
+  if (body.done_reason === 'length') throw inferenceLimitError();
   const content = body.message?.content;
   if (body.done !== true || body.error || body.message?.role !== 'assistant' ||
       typeof content !== 'string' || !content.trim() || content.length > PHISERVE_MAX_RESPONSE) {

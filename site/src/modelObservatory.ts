@@ -83,7 +83,9 @@ export type ModelObservation = {
   route: string;
   benchmark: boolean;
   elapsedMs: number;
-  outcome: 'reply' | 'timeout' | 'error';
+  outcome: 'reply' | 'timeout' | 'limit' | 'cancelled' | 'error';
+  budget?: string;
+  catalogSession?: number;
   checked: number;
   flags: number;
   sourceStatus: SourceAudit['status'];
