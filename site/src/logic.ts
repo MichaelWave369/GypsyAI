@@ -1,3 +1,5 @@
+import { budgetSettings, inferenceLimitError, requestSignal } from './inferenceBudget';
+import type { InferenceControl } from './inferenceBudget';
 /**
  * Static-browser adapters. Reuse the original deterministic GypsyAI engines;
  * do not import Next.js route handlers or provider secrets into the Pages build.
@@ -121,23 +123,27 @@ export async function discoverLocalModels(base: string) {
   return list.map((model) => String(model.name || '')).filter(Boolean).slice(0, 200);
 }
 
-export async function askLocalModel(base: string, model: string, turns: ChatTurn[], context = '') {
+export async function askLocalModel(base: string, model: string, turns: ChatTurn[], context = '', control: InferenceControl = {}, fetcher: typeof fetch = fetch) {
   if (!model.trim() || model.length > 160) throw new Error('Select a local model first.');
   if (!turns.length || turns[turns.length - 1].role !== 'user') throw new Error('A user message is required.');
-  const response = await fetch(localOllamaUrl(base) + '/api/chat', {
-    method: 'POST',
+  const budget = budgetSettings(control.budget);
+  control.signal?.throwIfAborted();
+  const response = await fetcher(localOllamaUrl(base) + '/api/chat', {
+    method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model,
       stream: false,
-      options: { temperature: 0.3 },
+      options: { temperature: 0.3, num_predict: budget.tokens },
       messages: buildOracleMessages(turns, context)
     }),
-    signal: AbortSignal.timeout(120000)
+    signal: requestSignal(budget.timeoutMs, control.signal)
   });
   if (!response.ok) throw new Error('Local Ollama returned HTTP ' + response.status);
-  const data = await response.json() as { message?: { content?: string } };
-  if (typeof data.message?.content !== 'string') throw new Error('Unexpected Ollama response format.');
+  const data = await response.json() as { done?: unknown; done_reason?: unknown; error?: unknown; message?: { role?: unknown; content?: unknown } };
+  control.signal?.throwIfAborted();
+  if (data.done_reason === 'length') throw inferenceLimitError();
+  if (data.done !== true || data.error || data.message?.role !== 'assistant' || typeof data.message.content !== 'string' || !data.message.content.trim() || data.message.content.length > 100000) throw new Error('Local Ollama did not return a complete bounded assistant response.');
   return data.message.content;
 }
 
