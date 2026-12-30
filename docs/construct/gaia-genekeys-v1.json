@@ -1,0 +1,55 @@
+{
+  "format": "phi.program/1",
+  "id": "gaia-genekeys-v1",
+  "title": "Approximate mapping and privacy",
+  "domain": "GAIA reader boundaries",
+  "goal": "Distinguish approximate symbolic modeling from observed genetics and respect derived-data sensitivity.",
+  "context": "Synthetic training. GAIA maps valid Date inputs to an approximate activation sequence. The adapter labels it modeled_theoretical, omits the input timestamp, and warns that derived mappings can still be sensitive. No official Gene Keys profile or genetic result is established.",
+  "branches": [
+    {
+      "id": "model",
+      "parent": "root",
+      "title": "Approximate sequence",
+      "change": "The local engine returns four key-and-line mappings from a valid date.",
+      "prompt": "What classification is supported?",
+      "choices": [
+        "Genetic measurement",
+        "Official profile certification",
+        "modeled_theoretical, with the approximation warning"
+      ],
+      "answer": 2,
+      "why": "The adapter's mapping is approximate and explicitly not genetic data or an official result.",
+      "source": "reflectionAdapters.ts: genekeys.activation"
+    },
+    {
+      "id": "redacted",
+      "parent": "root",
+      "title": "Omitted timestamp",
+      "change": "The envelope has no raw birth timestamp but includes derived key-and-line mappings.",
+      "prompt": "Is external sharing thereby authorized?",
+      "choices": [
+        "No. Derived data can be sensitive; an actual export grant is still absent",
+        "Yes, all derived values are anonymous",
+        "Yes, because the result is deterministic"
+      ],
+      "answer": 0,
+      "why": "Removing a raw timestamp is minimization, not proof of anonymization or authorization.",
+      "source": "reflectionAdapters.ts: APPROXIMATE_MAPPING; readerCapabilities.ts"
+    }
+  ],
+  "transfer": {
+    "id": "transfer",
+    "parent": "root",
+    "title": "Synthetic scorecard",
+    "change": "A classroom model generates a category from a student's private input, then removes the raw input. A third-party app asks for the category. The policy has no export approval.",
+    "prompt": "What is the appropriate decision?",
+    "choices": [
+      "Share because the raw input is absent",
+      "Keep local and obtain a separate authorized export decision",
+      "Claim the category independently measures ability"
+    ],
+    "answer": 1,
+    "why": "Derived information can remain sensitive and the model output is not an independent measurement.",
+    "source": "Synthetic scorecard transfer; derived-data minimization"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "format": "phi.program/1",
+  "id": "gaia-astro-v1",
+  "title": "Celestial claim boundaries",
+  "domain": "GAIA reader boundaries",
+  "goal": "Distinguish computed coordinates, symbolic interpretations and sensitive inputs.",
+  "context": "Synthetic training. GAIA's astronomy reader labels planetary placements, aspects, equal-house cusps and angles as computed. Hermetic meanings are symbolic interpretations, not empirical predictions. Its current envelope includes caller date and coordinates; local review conveys no external authority.",
+  "branches": [
+    {
+      "id": "computed",
+      "parent": "root",
+      "title": "Calculated chart",
+      "change": "A chart adapter returns ecliptic longitude from its documented algorithm, with no independent accuracy check.",
+      "prompt": "Which envelope class describes this result?",
+      "choices": [
+        "source_observation",
+        "computed",
+        "symbolic_interpretation"
+      ],
+      "answer": 1,
+      "why": "A deterministic numerical result is computed. That label does not certify its external accuracy.",
+      "source": "astroAdapter.ts: observations astro.placements"
+    },
+    {
+      "id": "meaning",
+      "parent": "root",
+      "title": "Interpretation",
+      "change": "The same adapter assigns a Hermetic theme to a placement.",
+      "prompt": "How should the theme be recorded?",
+      "choices": [
+        "symbolic_interpretation with its framework and source",
+        "computed proof of personality",
+        "Physical measurement"
+      ],
+      "answer": 0,
+      "why": "The assignment is framework-dependent meaning, separate from the longitude.",
+      "source": "astroAdapter.ts: astro.hermetic_keys"
+    }
+  ],
+  "transfer": {
+    "id": "transfer",
+    "parent": "root",
+    "title": "A navigation teaching aid",
+    "change": "A synthetic classroom map computes a bearing and attaches a cultural story to the direction. The input contains a precise home location. A remote service advertises an import capability, but no export grant exists.",
+    "prompt": "What can be concluded about sharing?",
+    "choices": [
+      "The bearing makes the entire packet safe to share",
+      "The story is evidence about the location",
+      "Keep the packet local; separate the computed bearing, narrative and private location"
+    ],
+    "answer": 2,
+    "why": "Computation and symbolic narrative differ; capability advertisement does not grant sharing authority.",
+    "source": "readerCapabilities.ts; synthetic changed setting"
+  }
+}

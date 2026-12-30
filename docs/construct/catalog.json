@@ -1,0 +1,58 @@
+{
+  "schema": "gaia.reader-training-catalog.v0.1",
+  "source_baseline": "3bd6f627071b16b5cb5dba86cf8fff2808da9d91",
+  "program_format": "phi.program/1",
+  "external_authority": "NONE",
+  "capsules": [
+    {
+      "reader_id": "gypsy.astro",
+      "program_id": "gaia-astro-v1",
+      "program_path": "docs/construct/gaia-astro-v1.json",
+      "implementation": "src/lib/mothership/astroAdapter.ts",
+      "entrypoint": "runGypsyAstroReader",
+      "authority": "NONE",
+      "kind": "inert-training-program",
+      "version": "0.1.0"
+    },
+    {
+      "reader_id": "gypsy.tarot",
+      "program_id": "gaia-tarot-v1",
+      "program_path": "docs/construct/gaia-tarot-v1.json",
+      "implementation": "src/lib/mothership/reflectionAdapters.ts",
+      "entrypoint": "runGypsyTarotReader",
+      "authority": "NONE",
+      "kind": "inert-training-program",
+      "version": "0.1.0"
+    },
+    {
+      "reader_id": "gypsy.hermetic",
+      "program_id": "gaia-hermetic-v1",
+      "program_path": "docs/construct/gaia-hermetic-v1.json",
+      "implementation": "src/lib/mothership/reflectionAdapters.ts",
+      "entrypoint": "runGypsyHermeticReader",
+      "authority": "NONE",
+      "kind": "inert-training-program",
+      "version": "0.1.0"
+    },
+    {
+      "reader_id": "gypsy.genekeys",
+      "program_id": "gaia-genekeys-v1",
+      "program_path": "docs/construct/gaia-genekeys-v1.json",
+      "implementation": "src/lib/mothership/reflectionAdapters.ts",
+      "entrypoint": "runGypsyGeneKeysReader",
+      "authority": "NONE",
+      "kind": "inert-training-program",
+      "version": "0.1.0"
+    },
+    {
+      "reader_id": "gypsy.lineage",
+      "program_id": "gaia-lineage-v1",
+      "program_path": "docs/construct/gaia-lineage-v1.json",
+      "implementation": "src/lib/mothership/reflectionAdapters.ts",
+      "entrypoint": "runGypsyLineageReader",
+      "authority": "NONE",
+      "kind": "inert-training-program",
+      "version": "0.1.0"
+    }
+  ]
+}
