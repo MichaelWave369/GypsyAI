@@ -3,6 +3,7 @@ import { readerCapabilities } from '@/lib/mothership/readerCapabilities';
 import type { LocalReviewReceipt } from '@/lib/mothership/readerCapabilities';
 import type { HermeticProfileName } from '@/lib/hermetic';
 import { prepareHermeticReview, readerLabSigns } from './gaiaReaderLab';
+import { RegistryComparisonPanel } from './RegistryComparisonPanel';
 
 type Review = Awaited<ReturnType<typeof prepareHermeticReview>>;
 export function ReaderReviewLab() {
@@ -56,6 +57,7 @@ export function ReaderReviewLab() {
       <ul>{readerCapabilities().map(c => <li key={c.reader_id}><code>{c.reader_id}</code> — external authority: {c.external_authority}</li>)}</ul>
       <p className="muted">Discovery is not authorization. The other reader adapters are not exposed through this demonstration.</p>
     </details>
+    <RegistryComparisonPanel />
     <div className="gaia-reading-fields">
       <label>Registry<select value={profile} onChange={e => {
         clear(); const selected = e.target.value as HermeticProfileName; setProfile(selected); setSign(readerLabSigns(selected)[0]);
