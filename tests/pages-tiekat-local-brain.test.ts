@@ -105,3 +105,35 @@ describe('GypsyAI Pages TIEKAT local brain', () => {
     expect(flagged.issues.some((x) => x.includes('ancestry'))).toBe(true);
   });
 });
+
+
+describe('packet-first route regression', () => {
+  const astro = { kind: 'astrology' as const, label: 'reference', text: JSON.stringify({
+    modality: 'astro', facts: { placements: [{ body: 'Sun', sign: 'Pisces' }], aspects: [], houses: [],
+      keys: ['Sun: The Moon'] }
+  }) };
+  it('routes the actual astrology invitation to astrology even though it mentions cards', async () => {
+    const { readingInvitation } = await import('../site/src/readingExperience');
+    const turn = await planLocalBrainTurn({ message: readingInvitation('astrology'), sessionMode: 'tarot_inquiry',
+      councilMode: 'swarm_synthesis', consent: DEFAULT_TIEKAT_CONSENT, memoryEntries: [], packet: astro });
+    expect(turn.route).toBe('astrology_focused');
+    expect(turn.mode).toBe('astrology_reflection');
+    expect(turn.routingSource).toBe('packet');
+    expect(turn.plan.modulesToConsult).toEqual(['assistant', 'astrology', 'tarot']);
+    expect(turn.council?.executionSource).toBe('deterministic_stub');
+    expect(turn.promptFrame).toContain(astro.text);
+    expect(checkLocalBrainReply('The chart and symbolic tarot card invite reflection.', turn).issues).toEqual([]);
+  });
+  it('uses explicitly chosen mode without packet and keywords only in open reflection', async () => {
+    const args = { message: 'Read these cards', councilMode: 'disabled' as const, consent: DEFAULT_TIEKAT_CONSENT, memoryEntries: [] };
+    expect((await planLocalBrainTurn({ ...args, sessionMode: 'astrology_reflection' })).route).toBe('astrology_focused');
+    expect((await planLocalBrainTurn(args)).route).toBe('tarot_focused');
+  });
+  it('rejects malformed and oversized packets rather than sending truncated JSON', async () => {
+    for (const text of ['{', JSON.stringify({ long: 'x'.repeat(6000) })]) {
+      const packet = { ...astro, text };
+      expect(permittedPacket(packet, DEFAULT_TIEKAT_CONSENT)).toBeNull();
+      await expect(planLocalBrainTurn({ message: 'read', consent: DEFAULT_TIEKAT_CONSENT, councilMode: 'disabled', memoryEntries: [], packet })).rejects.toThrow(/packet/i);
+    }
+  });
+});

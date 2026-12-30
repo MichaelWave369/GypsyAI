@@ -35,6 +35,8 @@ import { MinorConcordancePanel } from './MinorConcordancePanel';
 import type { AtlasLayout } from './spreadAtlas';
 import { READING_MODES, readingInvitation, tarotReflectionCues } from './readingExperience';
 import type { ReadingKind } from './readingExperience';
+import { appendObservation, auditAstrologyReply } from './modelObservatory';
+import type { ModelObservation, SourceAudit } from './modelObservatory';
 import './styles.css';
 
 const TABS = [
@@ -135,6 +137,9 @@ function App() {
   const [memoryTags, setMemoryTags] = useState('');
   const [lastBrainTurn, setLastBrainTurn] = useState<LocalBrainTurn | null>(null);
   const [lastVerification, setLastVerification] = useState<TiekatVerificationResult | null>(null);
+  const [lastSourceAudit, setLastSourceAudit] = useState<SourceAudit | null>(null);
+  const [observations, setObservations] = useState<ModelObservation[]>([]);
+  const [benchmarkPacket, setBenchmarkPacket] = useState<string | null>(null);
   const [spread, setSpread] = useState<TarotSpreadType>('three-card');
   const [question, setQuestion] = useState('');
   const [tarot, setTarot] = useState<ReturnType<typeof createTarotReading> | null>(null);
@@ -180,6 +185,7 @@ function App() {
     localStorage.removeItem(CHAT_STORE);
     setLastBrainTurn(null);
     setLastVerification(null);
+    setLastSourceAudit(null);
   }
   function toggleMemory(enabled: boolean) {
     if (!enabled) {
@@ -226,20 +232,38 @@ function App() {
     go('library');
   }
   function reflect(context: unknown, label: string, kind: ReadingKind, focus = '', scholar = false) {
+    if (pending) return;
     const approved = permittedPacket({ kind, label, text: JSON.stringify(context) }, consent);
     if (!approved) {
-      setStatus('Ancestry consent is off or the reading packet was rejected. Nothing was attached.');
+      setStatus('Consent is off or the complete reading packet is invalid or exceeds 6,000 characters. Nothing was attached.');
       return;
     }
     if (turns.length && !window.confirm('Start a new GAIA reading? This clears your current Oracle conversation and any saved Oracle chat history. You may export it from Sovereignty first.')) return;
     // Start each new reading with clean chat context. Never leak past
     // readings into a different model session implicitly.
     resetModelContext();
+    setBenchmarkPacket(null);
     setPacket(approved);
     setSessionMode(READING_MODES[kind] as TiekatSessionModeKey);
     setQuery(readingInvitation(kind, focus, scholar));
     setStatus('Reading packet staged for review. No model was contacted. Check the suggested prompt and press Send in the Local Oracle.');
     go('oracle');
+  }
+  function stageBenchmark() {
+    if (pending || consent.memoryEnabled || consent.allowAncestry) return;
+    try {
+      // Deliberately fictional reference input, not the owner's chart.
+      const reference = createAstroReading('2000-01-01', '12:00', 0, 0, 'tropical').packet;
+      const approved = permittedPacket({ kind: 'astrology', label: 'Observatory A01 · synthetic reference', text: JSON.stringify(reference) }, consent);
+      if (!approved) throw new Error('Reference packet exceeds the complete-packet limit.');
+      if (turns.length && !window.confirm('Stage public benchmark? This clears the current Oracle conversation and any saved Oracle chat history.')) return;
+      resetModelContext();
+      setPacket(approved);
+      setBenchmarkPacket(approved.text);
+      setSessionMode('astrology_reflection');
+      setQuery(readingInvitation('astrology'));
+      setStatus('Synthetic A01 staged. Review the packet, then press Send. No model contacted.');
+    } catch (error) { setStatus(error instanceof Error ? error.message : String(error)); }
   }
   function chooseOracleProvider(next: 'ollama' | 'phiserve') {
     if (pending || connection === 'checking' || next === provider) return;
@@ -276,8 +300,13 @@ function App() {
   async function send() {
     const message = query.trim();
     if (!message || !selected || pending || connection !== 'connected') return;
+    const benchmark = !!benchmarkPacket && packet?.text === benchmarkPacket && !turns.length && !consent.memoryEnabled && !consent.allowAncestry && message === readingInvitation('astrology');
+    const started = performance.now();
+    let attemptedRoute = 'not planned';
+    let inferenceStarted = false;
     const next: ChatTurn[] = [...turns, { role: 'user', content: message }];
     setTurns(next); setQuery(''); setReplyError(''); setPending(true);
+    setLastBrainTurn(null); setLastVerification(null); setLastSourceAudit(null);
     try {
       const permitted = oracleRecipientContext(provider, consent, memoryEntries, phiMemoryApproved);
       const brainTurn = await planLocalBrainTurn({
@@ -286,15 +315,31 @@ function App() {
       });
       // Planning and packet consent are deterministic and unchanged. Only
       // the explicitly selected local model transport differs.
+      attemptedRoute = brainTurn.route;
+      inferenceStarted = true;
       const answer = provider === 'phiserve'
         ? await askPhiServeOracle(phiBase, phiToken, selected, next, brainTurn.promptFrame)
         : await askLocalModel(base, selected, next, brainTurn.promptFrame);
       setLastBrainTurn(brainTurn);
-      setLastVerification(checkLocalBrainReply(answer, brainTurn));
+      const scope = checkLocalBrainReply(answer, brainTurn);
+      const source = auditAstrologyReply(answer, brainTurn.sourceAudit);
+      setLastVerification(scope);
+      setLastSourceAudit(source);
+      setObservations((rows) => appendObservation(rows, {
+        model: selected, provider, council: councilMode, route: brainTurn.route, benchmark,
+        elapsedMs: Math.round(performance.now() - started), outcome: 'reply', checked: source.checked,
+        flags: source.issues.length, sourceStatus: source.status, scopeFlags: scope.issues.length
+      }));
       setTurns([...next, { role: 'assistant' as const, content: answer }].slice(-30));
       setPacket(null); // One approved reading packet per successful request.
     } catch (error) {
       setReplyError(error instanceof Error ? error.message : String(error));
+      if (inferenceStarted) setObservations((rows) => appendObservation(rows, {
+        model: selected, provider, council: councilMode, route: attemptedRoute, benchmark,
+        elapsedMs: Math.round(performance.now() - started),
+        outcome: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error',
+        checked: 0, flags: 0, sourceStatus: 'not_applicable', scopeFlags: 0
+      }));
       setTurns(next); // Preserve user input so it can be retried or copied.
     } finally { setPending(false); }
   }
@@ -409,26 +454,26 @@ function App() {
             <p className="muted">For a GitHub Pages HTTPS site, browser access to localhost requires an exact trusted origin, appropriate CORS and local-network permissions. No service is exposed to the public internet; phones and Quest cannot reach your PC through their own localhost.</p>
             <div className="thin-rule"/>
             <h3>02 / Approved context</h3>
-            {packet ? <><p className="context-name">{packet.label}</p><p className="muted">An explicitly selected reading packet is staged for your next request only. It is sent only to the selected local provider when you press Send. Review the exact attached JSON below, including any historical annotations.</p><details className="gaia-context-preview"><summary>Inspect exact approved context · {packet.text.length} characters</summary><pre>{packet.text}</pre></details><button className="text-button" onClick={() => setPacket(null)}>Remove attached context</button></> : <p className="muted">No reading or ancestry information attached. Use “Prepare local GAIA interpretation” on a reading to stage its source-grounded packet.</p>}
+            {packet ? <><p className="context-name">{packet.label}</p><p className="muted">An explicitly selected reading packet is staged for your next request only. It is sent only to the selected local provider when you press Send. Review the exact attached JSON below, including any historical annotations.</p><details className="gaia-context-preview"><summary>Inspect exact approved context · {packet.text.length} characters</summary><pre>{packet.text}</pre></details><button className="text-button" disabled={pending} onClick={() => { setPacket(null); setBenchmarkPacket(null); }}>Remove attached context</button></> : <p className="muted">No reading or ancestry information attached. Use “Prepare local GAIA interpretation” on a reading to stage its source-grounded packet.</p>}
 
             <div className="thin-rule"/>
             <h3>03 / TIEKAT Local Brain</h3>
             <label htmlFor="tiekat-mode">Reflection mode</label>
-            <select id="tiekat-mode" value={sessionMode} onChange={(e) => setSessionMode(e.target.value as TiekatSessionModeKey)}>
+            <select id="tiekat-mode" value={sessionMode} disabled={pending} onChange={(e) => setSessionMode(e.target.value as TiekatSessionModeKey)}>
               {getSessionModeOptions().filter((x) => x.key !== 'ancestral_listening' || consent.allowAncestry).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
             </select>
             <label htmlFor="tiekat-council">Oracle Council planning</label>
-            <select id="tiekat-council" value={councilMode} onChange={(e) => setCouncilMode(e.target.value as TiekatCouncilMode)}>
+            <select id="tiekat-council" disabled={pending} value={councilMode} onChange={(e) => setCouncilMode(e.target.value as TiekatCouncilMode)}>
               <option value="disabled">Off (one-model chat)</option>
               <option value="oracle_council">Oracle Council</option>
               <option value="deliberation_oracle">Deliberation Oracle</option>
               <option value="swarm_synthesis">Swarm Synthesis</option>
             </select>
             <p className="muted">The council is a deterministic plan from the original TIEKAT engine. The selected local model still generates ONE response. No fictional agent calls or scientific verification.</p>
-            <label className="switch"><input type="checkbox" checked={consent.allowAncestry} onChange={(e) => toggleAncestry(e.target.checked)} />
+            <label className="switch"><input type="checkbox" checked={consent.allowAncestry} disabled={pending} onChange={(e) => toggleAncestry(e.target.checked)} />
               Allow explicitly attached, aggregate-only ancestry context</label>
             <p className="muted">Default OFF. Names and living-person data remain blocked. Turning consent off drops ancestry attachments and resets model chat context.</p>
-            <label className="switch"><input type="checkbox" checked={consent.memoryEnabled} onChange={(e) => toggleMemory(e.target.checked)} />
+            <label className="switch"><input type="checkbox" checked={consent.memoryEnabled} disabled={pending} onChange={(e) => toggleMemory(e.target.checked)} />
               Enable opt-in local TIEKAT note memory</label>
             <p className="muted">Default OFF. Notes are saved only when you deliberately add them. Matching notes are sent to your selected local model when you chat. Switching OFF deletes saved notes and resets model chat context.</p>
             {consent.memoryEnabled && <>
@@ -461,11 +506,26 @@ function App() {
             {replyError && <p className="error" role="alert">{replyError}</p>}
             {lastBrainTurn && <details className="brain-details">
               <summary>TIEKAT execution receipt · {lastBrainTurn.mode}</summary>
-              <p>Route: {lastBrainTurn.route}. Selected memory notes: {lastBrainTurn.memoryCount}. Approved reading packet: {lastBrainTurn.packetAttached ? 'attached' : 'none'}.</p>
+              <p>Route: {lastBrainTurn.route} ({lastBrainTurn.routingSource}). Selected memory notes: {lastBrainTurn.memoryCount}. Approved reading packet: {lastBrainTurn.packetAttached ? 'attached' : 'none'}.</p>
               <p>Council: {lastBrainTurn.council ? lastBrainTurn.council.roles.join(', ') + ' (modeled planning, not independent inference)' : 'off'}.</p>
               <p>Output heuristic: {lastVerification?.passed ? 'no flags' : (lastVerification?.issues.join(' | ') || 'not checked')}.</p>
               <p className="muted">TIEKAT checks scope keywords and response length; they do not certify factual truth.</p>
+              {lastSourceAudit && <div><strong>SourceLock · explicit astrology claim scan</strong>
+                <p>{lastSourceAudit.status.replaceAll('_', ' ')} · {lastSourceAudit.checked} distinct recognized claims.</p>
+                {lastSourceAudit.issues.length > 0 && <ul>{lastSourceAudit.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+                <p className="muted">Partial text matching only. Omissions, implied claims, degrees, symbolic cards and nuanced language are not certified. A zero-flag result is not proof.</p></div>}
             </details>}
+            <details className="brain-details" open>
+              <summary>Model Observatory · session comparisons ({observations.length})</summary>
+              <p className="muted">Compare selected models using the identical synthetic A01 astrology packet and invitation. Select a model, stage A01, review and Send. Repeat after switching models. Turn off note memory and ancestry first. Council setting and provider are recorded; timings include planning and local response. No automatic runs or model ranking.</p>
+              <div className="actions"><button className="secondary" disabled={pending || consent.memoryEnabled || consent.allowAncestry} onClick={stageBenchmark}>Stage A01 reference</button>
+                <button className="text-button" disabled={pending || !observations.length} onClick={() => setObservations([])}>Clear observations</button></div>
+              {observations.length > 0 && <div className="memory-list">{observations.slice().reverse().map((row, index) => <div className="memory-item" key={index}>
+                <strong>{row.model} · {row.provider}</strong><p>{row.benchmark ? 'A01 reference' : 'Other turn'} · {row.council} · {row.route}</p>
+                <p>{row.outcome} · {(row.elapsedMs / 1000).toFixed(2)} s{row.outcome === 'reply' ? ' · scope flags ' + row.scopeFlags + ' · source scan: ' + row.sourceStatus.replaceAll('_', ' ') + ' (' + row.flags + ' flags / ' + row.checked + ' recognized claims)' : ''}</p>
+              </div>)}</div>}
+              <p className="muted">Last 30 outcomes only, in tab memory; no response text, packet, birth details, token or endpoint in these records. Identical inputs do not imply deterministic model output.</p>
+            </details>
             <form className="send-form" onSubmit={(e) => { e.preventDefault(); void send(); }}>
               <label htmlFor="oracle-message">Your message</label>
               <textarea id="oracle-message" rows={3} maxLength={5000} placeholder="What's on your mind?" value={query} onChange={(e) => setQuery(e.target.value)} />

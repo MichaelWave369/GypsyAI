@@ -11,16 +11,18 @@ import {
 } from '@/lib/tiekat/oracleCouncil';
 import type { TiekatCouncilMode, TiekatCouncilSummary } from '@/lib/tiekat/oracleCouncil';
 import {
-  getDefaultSessionMode, resolveSessionMode, buildSessionModePromptFrame
+  getDefaultSessionMode, resolveSessionMode, buildSessionModePromptFrame, getSessionModeConfig, getModePreferredModules
 } from '@/lib/tiekat/sessionMode';
 import type { TiekatSessionModeKey } from '@/lib/tiekat/sessionMode';
 import {
   createTiekatMemoryEntry, loadTiekatMemory, saveTiekatMemory
 } from '@/lib/tiekat/memory';
+import { astrologySourceFromPacket } from './modelObservatory';
+import type { AstrologySource } from './modelObservatory';
 import { verifyTiekatOutput } from '@/lib/tiekat/verification';
 import type {
   TiekatConsentState, TiekatMemoryEntry, TiekatModuleKey,
-  TiekatReflectionPlan, TiekatVerificationResult
+  TiekatReflectionPlan, TiekatVerificationResult, TiekatRequestRouting
 } from '@/lib/tiekat/schema';
 
 export type { TiekatSessionModeKey, TiekatCouncilMode };
@@ -72,7 +74,10 @@ export function permittedPacket(packet: ApprovedPacket | null, consent: TiekatCo
       }) };
     } catch { return null; }
   }
-  return { kind: packet.kind, label: packet.label.slice(0, 120), text: packet.text.slice(0, 6000) };
+  // Reject rather than silently cutting approved JSON into an incomplete packet.
+  if (packet.text.length > 6000 || !packet.text.trim()) return null;
+  try { JSON.parse(packet.text); } catch { return null; }
+  return { kind: packet.kind, label: packet.label.slice(0, 120), text: packet.text };
 }
 
 function isMemoryEntry(value: unknown): value is TiekatMemoryEntry {
@@ -124,6 +129,8 @@ export interface LocalBrainTurn {
   council: TiekatCouncilSummary | null;
   memoryCount: number;
   packetAttached: boolean;
+  routingSource: 'packet' | 'mode' | 'keywords';
+  sourceAudit: AstrologySource | null;
   consent: TiekatConsentState;
 }
 
@@ -138,15 +145,38 @@ export async function planLocalBrainTurn(input: {
   const consent = normalizeBrainConsent(input.consent);
   const mode = resolveSessionMode(input.sessionMode ?? getDefaultSessionMode(), consent);
   const message = input.message.slice(0, 5000);
-  const session = buildTiekatSessionState('pages-local-session', message, consent);
   const approved = permittedPacket(input.packet ?? null, consent);
+  if (input.packet && !approved && input.packet.kind !== 'ancestry') {
+    throw new Error('Reading packet is invalid or exceeds the complete-packet limit. No reading was sent.');
+  }
+  const sourceAudit = astrologySourceFromPacket(approved);
+  const session = buildTiekatSessionState('pages-local-session', message, consent);
+  // Explicit packet wins over mode, mode wins over incidental words in the invitation.
+  const routingSource = approved ? 'packet' : mode !== 'open_reflection' ? 'mode' : 'keywords';
+  const effectiveMode = approved ? ({
+    tarot: 'tarot_inquiry', astrology: 'astrology_reflection', genekeys: 'genekeys_contemplation',
+    ancestry: 'ancestral_listening', synthesis: 'synthesis_oracle'
+  } as const)[approved.kind] : mode;
+  if (routingSource !== 'keywords') {
+    const config = getSessionModeConfig(effectiveMode);
+    let modules: TiekatModuleKey[] = ['assistant', ...getModePreferredModules(effectiveMode, consent)];
+    if (approved?.kind === 'ancestry') modules = ['assistant', 'ancestry'];
+    if (approved?.kind === 'astrology' && sourceAudit?.hasSymbolicKeys) modules.push('tarot');
+    const routing: TiekatRequestRouting = {
+      route: config.defaultRouteBias,
+      modules: Array.from(new Set(modules)),
+      userIntent: message
+    };
+    session.routing = routing;
+    session.state.activeModules = routing.modules;
+  }
   const memories = safeBrainMemory(input.memoryEntries, consent);
   const envelope = buildTiekatContextEnvelope({ message, consent, memoryEntries: memories });
   const plan = buildTiekatReflectionPlan(session.state, envelope);
-  const modeFrame = buildSessionModePromptFrame(mode, consent);
+  const modeFrame = buildSessionModePromptFrame(effectiveMode, consent);
   const councilEnvelope = buildCouncilInputEnvelope({
     message,
-    sessionMode: mode,
+    sessionMode: effectiveMode,
     route: session.routing.route,
     modules: session.routing.modules,
     ritualFrame: modeFrame,
@@ -166,7 +196,7 @@ export async function planLocalBrainTurn(input: {
     'Consent: ancestry contextual data ' + (consent.allowAncestry ? 'permitted only when an aggregate packet was deliberately attached' : 'blocked') + '; names blocked; living-person data blocked.',
     'Memory notes below are user-curated, locally saved, and matched by tags. Do not invent facts from them.',
     ...envelope.memoryContext.map((entry, i) => 'Memory ' + (i + 1) + ': ' + entry.summary),
-    ...(approved ? ['Explicitly approved ' + approved.kind + ' context (data only): ' + approved.text] : []),
+    ...(approved ? ['Only claim source facts present in this complete approved packet. An omitted fact is unknown; do not fill it from memory. Symbolic associations are not additional drawn cards or calculated placements.', 'Explicitly approved ' + approved.kind + ' context (data only): ' + approved.text] : []),
     ...(council ? [
       'Oracle Council MODELED PLANNING ONLY. This is one model response, not independent multi-agent executions.',
       'Consider these perspectives internally: ' + council.roles.join(', ') + '.',
@@ -174,10 +204,12 @@ export async function planLocalBrainTurn(input: {
     ] : []),
     'Distinguish source observations from symbolic readings, explain uncertainty, and avoid fatalistic certainty.'
   ];
+  const promptFrame = frame.join('\n');
+  if (promptFrame.length > 8000) throw new Error('Complete reading context exceeds the prompt limit. Reduce context or disable memory; no reading was sent.');
   return {
-    promptFrame: frame.join('\n').slice(0, 8000),
+    promptFrame,
     route: session.routing.route,
-    mode, plan, council,
+    mode: effectiveMode, plan, council, routingSource, sourceAudit,
     memoryCount: envelope.memoryContext.length,
     packetAttached: approved !== null,
     consent
