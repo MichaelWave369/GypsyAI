@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ReaderReviewLab } from './ReaderReviewLab';
 import { createIntegratedReading } from './readingExperience';
 import type { ReadingKind } from './readingExperience';
 
@@ -64,6 +65,7 @@ export function ReadingRoomPanel({
         <span className="gaia-path-enter">ENTER CHAMBER ↗</span>
       </button>)}
     </div>
+    <ReaderReviewLab />
     <div className="gaia-constellation panel">
       <span className="eyebrow">GAIA / THREE THREADS, ONE READING</span>
       <h3>The Constellation Reading</h3>
