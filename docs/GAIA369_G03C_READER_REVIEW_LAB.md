@@ -1,0 +1,5 @@
+# GAIA369 G03c — browser-local reader review lab
+
+Independent local UI tranche after G03a. Canonical PhiTrust integration G03b and external TMC G04 remain blocked; this is not a live broker or a memory bridge. Adds a public, non-personal Hermetic lookup to the existing Reading Room. Uses genuine local registry data via G02 reader and G03a review snapshot. Advertises five readers but demonstrates only Hermetic lookup. A user can select registry/sign, stage, approve one local preview, clear or leave the room. Input/room changes revoke the active staged request; generation counter rejects delayed stale results. Browser WebCrypto required. No network, storage, model, automatic personal reading handoff, dependency or external authority changes.
+
+Verification: two-profile real-adapter integration tests + existing exact-head CI. Manual post-deployment browser smoke: open #readings, choose registry/sign, stage, inspect, clear, stage then change sign, verify no network/model call. UI interaction itself not covered by current unit test. Rollback: revert this additive commit.
