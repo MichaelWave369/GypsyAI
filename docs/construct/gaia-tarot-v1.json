@@ -1,0 +1,55 @@
+{
+  "format": "phi.program/1",
+  "id": "gaia-tarot-v1",
+  "title": "Confirmed draw integrity",
+  "domain": "GAIA reader boundaries",
+  "goal": "Preserve a confirmed draw and reject malformed imports rather than repair silently.",
+  "context": "Synthetic training. The three-card adapter expects positions Past, Present, Future in order, distinct known catalog IDs and valid upright/reversed orientations. It accepts caller-confirmed draws without redrawing; reported card identity is source observation, meaning symbolic.",
+  "branches": [
+    {
+      "id": "valid-draw",
+      "parent": "root",
+      "title": "Preserved draw",
+      "change": "Three different known card IDs are supplied in canonical order, all with valid orientations.",
+      "prompt": "What may the adapter do?",
+      "choices": [
+        "Preserve those exact reported cards and derive their catalog meanings",
+        "Redraw all three to improve the result",
+        "Infer independently verified randomness"
+      ],
+      "answer": 0,
+      "why": "The adapter validates and preserves the caller-reported result; it does not independently witness the draw.",
+      "source": "reflectionAdapters.ts: runGypsyTarotReader"
+    },
+    {
+      "id": "duplicate",
+      "parent": "root",
+      "title": "Duplicate draw",
+      "change": "The same three positions and orientations are valid, but the second ID is identical to the first.",
+      "prompt": "What should happen?",
+      "choices": [
+        "Replace the duplicate silently",
+        "Accept and mark the spread canonical",
+        "Reject the draw"
+      ],
+      "answer": 2,
+      "why": "Duplicate IDs violate the adapter's explicit validation rule.",
+      "source": "reflectionAdapters.ts: seen.has(entry.cardId)"
+    }
+  ],
+  "transfer": {
+    "id": "transfer",
+    "parent": "root",
+    "title": "Inventory capture",
+    "change": "A simulated three-slot inventory report has canonical order A, B, C and requires unique serials. The submitted second serial is a duplicate; no source record authorizes a substitute.",
+    "prompt": "What preserves provenance?",
+    "choices": [
+      "Invent a serial to fill the gap",
+      "Reject the malformed report and request corrected source input",
+      "Report a verified physical inspection"
+    ],
+    "answer": 1,
+    "why": "Do not silently substitute a value or pretend a report was independently witnessed.",
+    "source": "Synthetic inventory transfer; reflected draw-integrity rule"
+  }
+}

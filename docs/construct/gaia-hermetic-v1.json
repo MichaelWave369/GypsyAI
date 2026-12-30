@@ -1,0 +1,55 @@
+{
+  "format": "phi.program/1",
+  "id": "gaia-hermetic-v1",
+  "title": "Registry-specific correspondence",
+  "domain": "GAIA reader boundaries",
+  "goal": "Keep source-specific correspondences distinct and reject unknown registry keys.",
+  "context": "Synthetic training using documented registry semantics. Only gd and thoth profiles and their own stored signs are accepted. A stored correspondence is a source observation; a meaning within its framework is symbolic. A registry lookup is not evidence of historical consensus.",
+  "branches": [
+    {
+      "id": "known",
+      "parent": "root",
+      "title": "Known registry",
+      "change": "GAIA's Golden Dawn-inspired registry records Aries to The Emperor.",
+      "prompt": "What does the lookup establish?",
+      "choices": [
+        "All historical traditions agree",
+        "The named registry contains this association",
+        "The association causes behavior"
+      ],
+      "answer": 1,
+      "why": "A recorded entry is evidence about this registry, not universal consensus or causality.",
+      "source": "G03c live smoke; correspondences.gd.json"
+    },
+    {
+      "id": "unknown",
+      "parent": "root",
+      "title": "Unknown registry key",
+      "change": "The caller supplies a sign absent from the selected registry.",
+      "prompt": "How should the adapter respond?",
+      "choices": [
+        "Reject the unknown sign",
+        "Switch to another registry without disclosure",
+        "Generate a likely correspondence"
+      ],
+      "answer": 0,
+      "why": "The reader checks the named registry's own keys and fails visibly rather than inventing data.",
+      "source": "reflectionAdapters.ts: GAIA_INVALID_SIGN"
+    }
+  ],
+  "transfer": {
+    "id": "transfer",
+    "parent": "root",
+    "title": "Two design dictionaries",
+    "change": "Two synthetic equipment dictionaries disagree on the label for connector X. Each claim is traceable to its own dictionary, but no standard has been consulted.",
+    "prompt": "What is the warranted report?",
+    "choices": [
+      "Average the labels",
+      "Declare the more popular label true",
+      "Preserve each dictionary's label and leave standard compliance unresolved"
+    ],
+    "answer": 2,
+    "why": "Source observations can coexist without proving equivalence, attribution or consensus.",
+    "source": "Synthetic dictionary transfer; registry-specific provenance"
+  }
+}

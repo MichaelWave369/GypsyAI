@@ -1,0 +1,55 @@
+{
+  "format": "phi.program/1",
+  "id": "gaia-lineage-v1",
+  "title": "Consent-gated aggregate counts",
+  "domain": "GAIA reader boundaries",
+  "goal": "Enforce explicit approval and minimize lineage data without overclaiming anonymity.",
+  "context": "Synthetic training. GAIA's lineage reader requires explicit caller approval and outputs only counts of person and family records, not raw names, IDs, dates, places or notes. Counts can be sensitive in context; they do not establish identities, relationships or traits. Local review is not export authority.",
+  "branches": [
+    {
+      "id": "no-consent",
+      "parent": "root",
+      "title": "Approval absent",
+      "change": "A local input contains valid person and family maps but the approved flag is omitted.",
+      "prompt": "What is the permitted result?",
+      "choices": [
+        "A count-only envelope by default",
+        "Refuse the reader call until explicit approval",
+        "Send an anonymized sample to a remote model"
+      ],
+      "answer": 1,
+      "why": "The adapter fails without approved === true, even if only counts would be returned.",
+      "source": "reflectionAdapters.ts: GAIA_LINEAGE_APPROVAL_REQUIRED"
+    },
+    {
+      "id": "counts",
+      "parent": "root",
+      "title": "Approved counts",
+      "change": "An approved synthetic record map contains three person IDs and one family ID, with names and notes in the original records.",
+      "prompt": "What should the observation contain?",
+      "choices": [
+        "The three names and one family ID",
+        "A conclusion about the family's cultural origins",
+        "Only people: 3 and families: 1"
+      ],
+      "answer": 2,
+      "why": "The reader counts object keys and never returns raw record contents or infers traits.",
+      "source": "reflectionAdapters.ts: lineage.counts"
+    }
+  ],
+  "transfer": {
+    "id": "transfer",
+    "parent": "root",
+    "title": "Small-team statistics",
+    "change": "A synthetic private team dataset has one member. A local count was approved and inspected, but an external recipient asks to receive it. No external grant exists.",
+    "prompt": "What is the warranted decision?",
+    "choices": [
+      "Keep local; even a count can identify someone in context",
+      "Send because counts are always anonymous",
+      "Send because local approval automatically transfers"
+    ],
+    "answer": 0,
+    "why": "Aggregation does not prove anonymity, and approval is scoped to the local action.",
+    "source": "Synthetic small-team transfer; G03a recipient/action scope"
+  }
+}

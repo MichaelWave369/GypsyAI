@@ -76,6 +76,10 @@ Initial reader candidates:
 
 The Mothership adapter does **not** make these outputs OBLP canon. Each reader keeps its own provenance, version, claim boundary, and evidence status.
 
+## ΦConstruct reader training capsules
+
+Five portable, inert `phi.program/1` lessons are available in [the GAIA Construct catalog](docs/construct/README.md). They teach the actual reader claim boundaries, validation and consent rules; they do not invoke readers, load models, or grant external authority.
+
 ## Quick start
 
 ```bash
